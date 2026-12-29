@@ -1,0 +1,5 @@
+# dsh-mcp-cards bundle patch: mount the MCP Apps plugin row.
+# Manage servers from Plugins → 我的 → MCP Apps 卡片, or edit `servers` in cordis.patch.yml.
+- insert:
+    - id: mcp-cards
+      name: dsh-mcp-cards

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "MCP Apps 卡片",
+    "description": "渲染支持交互卡片（MCP Apps）的 MCP 服务器，支持在对话中操作卡片并把提交信息写回模型上下文。在下方可添加和管理多个 MCP 服务器。",
+    "detail": "docs/DETAIL.md"
+  }
+}

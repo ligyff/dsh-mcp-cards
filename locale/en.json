@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "MCP Apps Cards",
+    "description": "Renders interactive MCP Apps cards inside conversations and writes submitted card data back into model context. Add and manage multiple MCP servers below.",
+    "detail": "docs/DETAIL.md"
+  }
+}
