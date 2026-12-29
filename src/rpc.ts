@@ -124,6 +124,7 @@ export function createRpcHandler(
               headers: entry.headers,
               command: entry.command,
               args: entry.args,
+              env: entry.env,
               enabled: entry.enabled !== false,
               toolCallTimeoutMs: entry.toolCallTimeoutMs,
               connected: runtime !== undefined,

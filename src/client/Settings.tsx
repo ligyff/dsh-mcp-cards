@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { JSX } from 'react'
+import { Button, Input, Modal, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { rpcValue, type RpcConnection } from './bridge.ts'
 
 export interface ServerListItem {
@@ -9,6 +10,7 @@ export interface ServerListItem {
   headers: Record<string, string>
   command: string
   args: string[]
+  env?: Record<string, string>
   enabled: boolean
   toolCallTimeoutMs: number
   connected: boolean
@@ -16,16 +18,27 @@ export interface ServerListItem {
   uiToolCount: number
 }
 
+interface HeaderRow {
+  key: string
+  value: string
+}
+
 interface FormState {
   originalName?: string
   serverName: string
   transport: 'streamable-http' | 'stdio'
   url: string
-  headersText: string
   command: string
   argsText: string
+  auth: 'none' | 'token'
+  token: string
+  headerRows: HeaderRow[]
   enabled: boolean
+  env: Record<string, string>
+  toolCallTimeoutMs: number
 }
+
+const SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/
 
 export function Settings({ view, connection, onSaved }: {
   view: 'summary' | 'page'
@@ -36,19 +49,33 @@ export function Settings({ view, connection, onSaved }: {
   const [editing, setEditing] = useState<FormState | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
-  const refresh = useCallback(async () => {
-    try {
-      const list = await rpcValue<ServerListItem[]>(connection, 'servers/list', null, undefined)
-      setServers(list)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    }
+  const refresh = useCallback(async (): Promise<ServerListItem[]> => {
+    const list = await rpcValue<ServerListItem[]>(connection, 'servers/list', null, undefined)
+    setServers(list)
+    return list
   }, [connection])
 
+  // Saving reloads this plugin's Loader row, which briefly recycles the RPC handler. Poll until it responds again.
+  const refreshAfterReload = useCallback(async (): Promise<void> => {
+    let lastError: unknown
+    for (let attempt = 0; attempt < 12; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, attempt === 0 ? 600 : 400))
+      try {
+        await refresh()
+        return
+      } catch (e) {
+        lastError = e
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error(String(lastError))
+  }, [refresh])
+
   useEffect(() => {
-    if (view === 'page') void refresh()
+    if (view !== 'page') return
+    refresh().catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
   }, [view, refresh])
 
   if (view === 'summary') {
@@ -59,270 +86,379 @@ export function Settings({ view, connection, onSaved }: {
   const startAdd = () => {
     setError(null)
     setNotice(null)
+    setFormError(null)
     setEditing({
-      serverName: '', transport: 'streamable-http', url: '', headersText: '', command: '', argsText: '', enabled: true,
+      serverName: '', transport: 'streamable-http', url: '', command: '', argsText: '',
+      auth: 'none', token: '', headerRows: [], enabled: true, env: {}, toolCallTimeoutMs: 60_000,
     })
   }
+
   const startEdit = (s: ServerListItem) => {
     setError(null)
     setNotice(null)
+    setFormError(null)
+    const authKey = Object.keys(s.headers).find(key => key.toLowerCase() === 'authorization')
+    const authValue = authKey === undefined ? '' : s.headers[authKey]!
+    const bearer = /^Bearer\s+(.+)$/i.exec(authValue)
+    const headerRows = Object.entries(s.headers)
+      .filter(([key]) => key !== authKey || bearer === null)
+      .map(([key, value]) => ({ key, value }))
     setEditing({
       originalName: s.serverName,
       serverName: s.serverName,
       transport: s.transport,
       url: s.url,
-      headersText: formatHeaders(s.headers),
       command: s.command,
       argsText: s.args.join(' '),
+      auth: bearer !== null ? 'token' : 'none',
+      token: bearer !== null ? bearer[1]!.trim() : '',
+      headerRows,
       enabled: s.enabled,
+      env: s.env ?? {},
+      toolCallTimeoutMs: s.toolCallTimeoutMs,
     })
   }
 
-  const performSave = async (payload: Record<string, unknown>) => {
-    setBusy(true)
-    setError(null)
-    setNotice(null)
-    let rpcFailed = false
-    try {
-      await rpcValue(connection, 'servers/save', payload, undefined)
-    } catch {
-      rpcFailed = true
-    }
-    // Saving reloads this plugin's Loader row; give the new RPC handler time to mount before re-reading.
-    await new Promise(resolve => setTimeout(resolve, rpcFailed ? 1800 : 800))
-    await refresh()
-    setBusy(false)
-    onSaved?.()
+  const closeEditor = () => {
+    if (busy) return
+    setEditing(null)
+    setFormError(null)
   }
 
   const handleSaveForm = async () => {
-    if (editing === null) return
+    if (editing === null || busy) return
     const serverName = editing.serverName.trim()
-    if (!/^[A-Za-z0-9_-]{1,32}$/.test(serverName)) {
-      setError('服务器标识必须是 1-32 位字母、数字、下划线或短横线，例如 courseware')
+    if (!SERVER_NAME_PATTERN.test(serverName)) {
+      setFormError('名称须为 1-32 位字母、数字、下划线或短横线，例如 scoreAnalysis')
       return
     }
-    let headers: Record<string, string>
-    try {
-      headers = parseHeaders(editing.headersText)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+    if (editing.transport === 'streamable-http') {
+      const url = editing.url.trim()
+      if (url === '' || !URL.canParse(url) || !['http:', 'https:'].includes(new URL(url).protocol)) {
+        setFormError('请填写有效的 URL 地址（http:// 或 https:// 开头）')
+        return
+      }
+    } else if (editing.command.trim() === '') {
+      setFormError('请填写本地命令')
       return
     }
-    if (editing.transport === 'streamable-http' && editing.url.trim() === '') {
-      setError('请填写 Streamable HTTP 的 URL 地址')
-      return
+    const headers: Record<string, string> = {}
+    for (const row of editing.headerRows) {
+      const key = row.key.trim()
+      if (key === '' && row.value.trim() === '') continue
+      if (key === '') {
+        setFormError('请求头名称不能为空')
+        return
+      }
+      headers[key] = row.value.trim()
     }
-    if (editing.transport === 'stdio' && editing.command.trim() === '') {
-      setError('请填写 stdio 启动命令')
-      return
+    if (editing.auth === 'token') {
+      const token = editing.token.trim()
+      if (token === '') {
+        setFormError('请填写 Bearer 令牌，或把认证方式切换为“无”')
+        return
+      }
+      for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === 'authorization') delete headers[key]
+      }
+      headers.Authorization = `Bearer ${token}`
     }
+
     setBusy(true)
-    await performSave({
-      ...(editing.originalName !== undefined ? { originalName: editing.originalName } : {}),
-      serverName,
-      transport: editing.transport,
-      url: editing.url.trim(),
-      headers,
-      command: editing.command.trim(),
-      args: editing.argsText.trim() === '' ? [] : editing.argsText.trim().split(/\s+/),
-      enabled: editing.enabled,
-      toolCallTimeoutMs: 60_000,
-    })
-    setEditing(null)
-    setNotice('已保存并热重载服务器配置')
+    setFormError(null)
+    setNotice(null)
+    try {
+      await rpcValue(connection, 'servers/save', {
+        ...(editing.originalName !== undefined ? { originalName: editing.originalName } : {}),
+        serverName,
+        transport: editing.transport,
+        url: editing.url.trim(),
+        headers,
+        command: editing.command.trim(),
+        args: editing.argsText.trim() === '' ? [] : editing.argsText.trim().split(/\s+/),
+        env: editing.env,
+        enabled: editing.enabled,
+        toolCallTimeoutMs: editing.toolCallTimeoutMs,
+      }, undefined)
+      await refreshAfterReload()
+      setEditing(null)
+      setNotice(`已保存 ${serverName} 并热重载服务器配置`)
+      onSaved?.()
+    } catch (e) {
+      setFormError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
   }
 
   const handleToggle = async (s: ServerListItem) => {
     setNotice(null)
-    await performSave({
-      serverName: s.serverName,
-      transport: s.transport,
-      url: s.url,
-      headers: s.headers,
-      command: s.command,
-      args: s.args,
-      enabled: !s.enabled,
-      toolCallTimeoutMs: s.toolCallTimeoutMs,
-    })
-    setNotice(`已${s.enabled ? '停用' : '启用'} ${s.serverName}`)
+    setError(null)
+    setBusy(true)
+    try {
+      await rpcValue(connection, 'servers/save', {
+        serverName: s.serverName,
+        transport: s.transport,
+        url: s.url,
+        headers: s.headers,
+        command: s.command,
+        args: s.args,
+        env: s.env ?? {},
+        enabled: !s.enabled,
+        toolCallTimeoutMs: s.toolCallTimeoutMs,
+      }, undefined)
+      await refreshAfterReload()
+      setNotice(`已${s.enabled ? '停用' : '启用'} ${s.serverName}`)
+      onSaved?.()
+    } catch (e) {
+      setError(`操作失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setBusy(false)
+    }
   }
 
   const handleDelete = async (s: ServerListItem) => {
     if (!window.confirm(`确定删除 MCP Apps 服务器 ${s.serverName} 吗？对应的模型工具也会注销。`)) return
-    setBusy(true)
-    setError(null)
     setNotice(null)
+    setError(null)
+    setBusy(true)
     try {
       await rpcValue(connection, 'servers/delete', { serverName: s.serverName }, undefined)
-    } catch {
-      // Row hot reload may recycle the RPC handler; re-read below to verify the result.
+      await refreshAfterReload()
+      setNotice(`已删除 ${s.serverName}`)
+      onSaved?.()
+    } catch (e) {
+      setError(`删除失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setBusy(false)
     }
-    await new Promise(resolve => setTimeout(resolve, 1500))
-    await refresh()
-    setBusy(false)
-    onSaved?.()
-    setNotice(`已删除 ${s.serverName}`)
+  }
+
+  const updateRow = (index: number, change: Partial<HeaderRow>) => {
+    if (editing === null) return
+    setEditing({
+      ...editing,
+      headerRows: editing.headerRows.map((row, i) => i === index ? { ...row, ...change } : row),
+    })
   }
 
   return (
-    <div style={S.wrap}>
-      <div style={S.headerRow}>
-        <div>
-          <div style={S.title}>MCP Apps 服务器</div>
-          <div style={S.hint}>
-            这里添加的是支持交互卡片（MCP Apps）的 MCP 服务器，由本插件独立连接。
-            连接器页的“添加 MCP 服务器”仅生成普通工具，不会渲染卡片。
+    <>
+      <style>{DIALOG_CSS}</style>
+      <div style={S.wrap}>
+        <div style={S.headerRow}>
+          <div style={{ minWidth: 0 }}>
+            <div style={S.title}>MCP Apps 服务器</div>
+            <div style={S.hint}>
+              这里添加的是支持交互卡片（MCP Apps）的 MCP 服务器，由本插件独立连接并保存到本插件配置。
+              若服务器要求鉴权，请选择 Bearer 令牌或在请求头中填写对应凭证。
+            </div>
           </div>
+          <Button variant="primary" disabled={busy} style={{ whiteSpace: 'nowrap', flexShrink: 0 }} onClick={startAdd}>+ 新增 MCP 服务器</Button>
         </div>
-        <button type="button" style={S.primaryBtn} disabled={busy} onClick={startAdd}>+ 新增 MCP 服务器</button>
+
+        {error !== null && <div style={S.error} role="alert">{error}</div>}
+        {notice !== null && <div style={S.notice}>{notice}</div>}
+
+        {servers === null ? (
+          <div style={S.hint}>正在读取服务器列表…</div>
+        ) : servers.length === 0 ? (
+          <div style={S.hint}>还没有配置 MCP Apps 服务器，点击右上角“新增 MCP 服务器”添加。</div>
+        ) : (
+          servers.map(s => (
+            <div key={s.serverName} style={S.card}>
+              <div style={S.serverRow}>
+                <div>
+                  <div style={S.serverNameRow}>
+                    <strong>{s.serverName}</strong>
+                    <span style={s.enabled ? (s.connected ? S.badgeOk : S.badgeWarn) : S.badgeOff}>
+                      {!s.enabled ? '已停用' : s.connected ? '已连接' : '未连接'}
+                    </span>
+                    <span style={S.hint}>
+                      {s.transport === 'stdio' ? `stdio · ${s.command} ${s.args.join(' ')}` : s.url}
+                    </span>
+                  </div>
+                  <div style={S.hint}>
+                    模型工具 {s.toolCount} 个 · 交互卡片 {s.uiToolCount} 个 · 工具前缀 mcp__{s.serverName}__*
+                  </div>
+                </div>
+                <div style={S.actions}>
+                  <Button variant="outline" size="sm" disabled={busy} onClick={() => void handleToggle(s)}>
+                    {s.enabled ? '停用' : '启用'}
+                  </Button>
+                  <Button variant="outline" size="sm" disabled={busy} onClick={() => startEdit(s)}>编辑</Button>
+                  <Button variant="ghost" size="sm" disabled={busy} onClick={() => void handleDelete(s)}>删除</Button>
+                </div>
+              </div>
+            </div>
+          ))
+        )}
       </div>
 
-      {error !== null && <div style={S.error} role="alert">{error}</div>}
-      {notice !== null && <div style={S.notice}>{notice}</div>}
+      <Modal
+        open={editing !== null}
+        title={editing?.originalName === undefined ? '添加 MCP 服务器' : `编辑 ${editing.originalName}`}
+        closeLabel="关闭"
+        onClose={closeEditor}
+        className="mcp-apps-server-dialog"
+        contentClassName="mcp-apps-server-dialog-content"
+        footer={editing !== null ? (
+          <Button variant="primary" disabled={busy} onClick={() => void handleSaveForm()}>
+            {busy ? '保存中…' : '保存'}
+          </Button>
+        ) : undefined}
+      >
+        {editing !== null && (
+          <div className="mcp-apps-form">
+            {formError !== null && <div className="mcp-apps-form-error" role="alert">{formError}</div>}
 
-      {editing !== null && (
-        <div style={S.card}>
-          <div style={S.cardTitle}>{editing.originalName === undefined ? '新增 MCP Apps 服务器' : `编辑 ${editing.originalName}`}</div>
-          <div style={S.grid}>
-            <label style={S.label}>
-              服务器标识（用于工具前缀 mcp__标识__*）
-              <input
-                style={S.input}
+            <div className="mcp-apps-field">
+              <span className="mcp-apps-label">名称（用于工具前缀 mcp__名称__*）</span>
+              <Input
+                data-modal-autofocus
+                placeholder="例如 scoreAnalysis"
                 value={editing.serverName}
-                placeholder="例如 weather 或 courseware"
                 disabled={editing.originalName !== undefined}
                 onChange={e => setEditing({ ...editing, serverName: e.target.value })}
               />
-            </label>
-            <label style={S.label}>
-              连接方式
-              <select
-                style={S.input}
-                value={editing.transport}
-                onChange={e => setEditing({ ...editing, transport: e.target.value as 'streamable-http' | 'stdio' })}
-              >
-                <option value="streamable-http">Streamable HTTP（远程服务）</option>
-                <option value="stdio">stdio（本地命令）</option>
-              </select>
-            </label>
-          </div>
-          {editing.transport === 'streamable-http' ? (
-            <>
-              <label style={S.label}>
-                URL 地址
-                <input
-                  style={S.input}
-                  value={editing.url}
-                  placeholder="https://example.com/api/mcp"
-                  onChange={e => setEditing({ ...editing, url: e.target.value })}
-                />
-              </label>
-              <label style={S.label}>
-                请求头（每行一个，格式 Key: Value）
-                <textarea
-                  style={{ ...S.input, minHeight: 72, fontFamily: 'ui-monospace, monospace' }}
-                  value={editing.headersText}
-                  placeholder={'Authorization: Bearer <token>\nX-Account-Id: <account>'}
-                  onChange={e => setEditing({ ...editing, headersText: e.target.value })}
-                />
-              </label>
-            </>
-          ) : (
-            <div style={S.grid}>
-              <label style={S.label}>
-                启动命令
-                <input
-                  style={S.input}
-                  value={editing.command}
-                  placeholder="node"
-                  onChange={e => setEditing({ ...editing, command: e.target.value })}
-                />
-              </label>
-              <label style={S.label}>
-                命令参数（空格分隔）
-                <input
-                  style={S.input}
-                  value={editing.argsText}
-                  placeholder="/path/to/server.js"
-                  onChange={e => setEditing({ ...editing, argsText: e.target.value })}
-                />
-              </label>
             </div>
-          )}
-          <label style={{ ...S.label, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <input
-              type="checkbox"
-              checked={editing.enabled}
-              onChange={e => setEditing({ ...editing, enabled: e.target.checked })}
-            />
-            保存后立即启用并连接
-          </label>
-          <div style={S.actions}>
-            <button type="button" style={S.primaryBtn} disabled={busy} onClick={() => void handleSaveForm()}>
-              {busy ? '保存中…' : '保存并生效'}
-            </button>
-            <button type="button" style={S.secondaryBtn} disabled={busy} onClick={() => setEditing(null)}>取消</button>
-          </div>
-        </div>
-      )}
 
-      {servers === null ? (
-        <div style={S.hint}>正在读取服务器列表…</div>
-      ) : servers.length === 0 ? (
-        <div style={S.hint}>还没有配置 MCP Apps 服务器，点击右上角“新增 MCP 服务器”添加。</div>
-      ) : (
-        servers.map(s => (
-          <div key={s.serverName} style={S.card}>
-            <div style={S.serverRow}>
-              <div>
-                <div style={S.serverNameRow}>
-                  <strong>{s.serverName}</strong>
-                  <span style={s.enabled ? (s.connected ? S.badgeOk : S.badgeWarn) : S.badgeOff}>
-                    {!s.enabled ? '已停用' : s.connected ? '已连接' : '未连接'}
-                  </span>
-                  <span style={S.hint}>
-                    {s.transport === 'stdio' ? `stdio · ${s.command} ${s.args.join(' ')}` : s.url}
-                  </span>
-                </div>
-                <div style={S.hint}>
-                  模型工具 {s.toolCount} 个 · 交互卡片 {s.uiToolCount} 个 · 工具前缀 mcp__{s.serverName}__*
-                </div>
-              </div>
-              <div style={S.actions}>
-                <button type="button" style={S.secondaryBtn} disabled={busy} onClick={() => void handleToggle(s)}>
-                  {s.enabled ? '停用' : '启用'}
-                </button>
-                <button type="button" style={S.secondaryBtn} disabled={busy} onClick={() => startEdit(s)}>编辑</button>
-                <button type="button" style={S.dangerBtn} disabled={busy} onClick={() => void handleDelete(s)}>删除</button>
-              </div>
+            <div className="mcp-apps-field">
+              <span className="mcp-apps-label">连接方式</span>
+              <SegmentedControl<'stdio' | 'streamable-http'>
+                id="mcp-apps-transport"
+                label="连接方式"
+                className="mcp-apps-segments"
+                value={editing.transport}
+                options={[
+                  { value: 'stdio', label: '本地命令' },
+                  { value: 'streamable-http', label: 'URL' },
+                ]}
+                onChange={transport => setEditing({ ...editing, transport })}
+              />
             </div>
+
+            {editing.transport === 'streamable-http' ? (
+              <>
+                <div className="mcp-apps-field">
+                  <span className="mcp-apps-label">URL</span>
+                  <Input
+                    placeholder="https://"
+                    value={editing.url}
+                    onChange={e => setEditing({ ...editing, url: e.target.value })}
+                  />
+                </div>
+                <div className="mcp-apps-field">
+                  <span className="mcp-apps-label">认证</span>
+                  <SegmentedControl<'none' | 'token'>
+                    id="mcp-apps-auth"
+                    label="认证"
+                    className="mcp-apps-segments"
+                    value={editing.auth}
+                    options={[
+                      { value: 'none', label: '无' },
+                      { value: 'token', label: 'Bearer 令牌' },
+                    ]}
+                    onChange={auth => setEditing({ ...editing, auth })}
+                  />
+                </div>
+                {editing.auth === 'token' && (
+                  <div className="mcp-apps-field">
+                    <span className="mcp-apps-label">令牌</span>
+                    <Input
+                      type="password"
+                      placeholder="Bearer 令牌"
+                      value={editing.token}
+                      onChange={e => setEditing({ ...editing, token: e.target.value })}
+                    />
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="mcp-apps-two-col">
+                <div className="mcp-apps-field">
+                  <span className="mcp-apps-label">启动命令</span>
+                  <Input
+                    placeholder="node 或 npx"
+                    value={editing.command}
+                    onChange={e => setEditing({ ...editing, command: e.target.value })}
+                  />
+                </div>
+                <div className="mcp-apps-field">
+                  <span className="mcp-apps-label">命令参数（空格分隔）</span>
+                  <Input
+                    placeholder="/path/to/server.js"
+                    value={editing.argsText}
+                    onChange={e => setEditing({ ...editing, argsText: e.target.value })}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="mcp-apps-field">
+              <span className="mcp-apps-label">请求头</span>
+              {editing.headerRows.map((row, index) => (
+                <div key={index} className="mcp-apps-row">
+                  <Input
+                    aria-label="请求头名称"
+                    placeholder="自定义请求头名称"
+                    value={row.key}
+                    onChange={e => updateRow(index, { key: e.target.value })}
+                  />
+                  <Input
+                    aria-label="请求头值"
+                    placeholder="值"
+                    value={row.value}
+                    onChange={e => updateRow(index, { value: e.target.value })}
+                  />
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label="删除请求头"
+                    onClick={() => setEditing({ ...editing, headerRows: editing.headerRows.filter((_, i) => i !== index) })}
+                  >×</Button>
+                </div>
+              ))}
+              <Button
+                variant="ghost"
+                className="mcp-apps-add"
+                onClick={() => setEditing({ ...editing, headerRows: [...editing.headerRows, { key: '', value: '' }] })}
+              >+ 添加请求头</Button>
+            </div>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+              <input
+                type="checkbox"
+                checked={editing.enabled}
+                onChange={e => setEditing({ ...editing, enabled: e.target.checked })}
+              />
+              保存后立即启用并连接
+            </label>
           </div>
-        ))
-      )}
-    </div>
+        )}
+      </Modal>
+    </>
   )
 }
 
-function formatHeaders(headers: Record<string, string>): string {
-  return Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join('\n')
-}
-
-function parseHeaders(text: string): Record<string, string> {
-  const result: Record<string, string> = {}
-  for (const raw of text.split('\n')) {
-    const line = raw.trim()
-    if (line === '') continue
-    const idx = line.indexOf(':')
-    if (idx <= 0) throw new Error(`请求头格式错误（应为 Key: Value）：${line}`)
-    result[line.slice(0, idx).trim()] = line.slice(idx + 1).trim()
-  }
-  return result
-}
+const DIALOG_CSS = `
+.mcp-apps-server-dialog { width: min(688px, 100%); max-height: min(860px, calc(100vh - 48px)); }
+.mcp-apps-server-dialog-content { min-height: 0; overflow-y: auto; }
+.mcp-apps-form { display: flex; flex-direction: column; gap: 14px; }
+.mcp-apps-field { display: flex; flex-direction: column; gap: 6px; }
+.mcp-apps-field > span { width: 100%; box-sizing: border-box; }
+.mcp-apps-two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.mcp-apps-label { font-size: 13px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.mcp-apps-segments { align-self: flex-start; }
+.mcp-apps-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; align-items: center; gap: 8px; }
+.mcp-apps-row > span { width: 100%; box-sizing: border-box; }
+.mcp-apps-add { height: 32px; font-size: 13px; border: 1px dashed var(--dsw-alias-border-l3); border-radius: 8px; justify-content: center; }
+.mcp-apps-form-error { font-size: 12px; line-height: 18px; color: #e05a5a; padding: 8px 10px; border-radius: 6px; background: rgba(224,90,90,0.1); }
+`
 
 const S: Record<string, React.CSSProperties> = {
   wrap: { display: 'flex', flexDirection: 'column', gap: 12, marginTop: 8 },
-  headerRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16 },
+  headerRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16 },
   title: { fontSize: 15, fontWeight: 600 },
   hint: { fontSize: 12, opacity: 0.68, lineHeight: 1.5, marginTop: 4 },
   card: {
@@ -333,31 +469,7 @@ const S: Record<string, React.CSSProperties> = {
     flexDirection: 'column',
     gap: 10,
   },
-  cardTitle: { fontSize: 13, fontWeight: 600 },
-  grid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 },
-  label: { display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12 },
-  input: {
-    fontSize: 13,
-    padding: '7px 10px',
-    borderRadius: 6,
-    border: '1px solid color-mix(in srgb, currentColor 22%, transparent)',
-    background: 'transparent',
-    color: 'inherit',
-  },
   actions: { display: 'flex', gap: 8, flexWrap: 'wrap' },
-  primaryBtn: {
-    fontSize: 13, padding: '6px 12px', borderRadius: 7, border: 'none',
-    background: '#2b6cb0', color: '#fff', cursor: 'pointer', whiteSpace: 'nowrap',
-  },
-  secondaryBtn: {
-    fontSize: 12, padding: '5px 10px', borderRadius: 7,
-    border: '1px solid color-mix(in srgb, currentColor 22%, transparent)',
-    background: 'transparent', color: 'inherit', cursor: 'pointer', whiteSpace: 'nowrap',
-  },
-  dangerBtn: {
-    fontSize: 12, padding: '5px 10px', borderRadius: 7, border: '1px solid rgba(220, 60, 60, 0.4)',
-    background: 'transparent', color: '#e05a5a', cursor: 'pointer', whiteSpace: 'nowrap',
-  },
   error: { fontSize: 12, color: '#e05a5a', padding: '6px 10px', borderRadius: 6, background: 'rgba(224,90,90,0.1)' },
   notice: { fontSize: 12, color: '#2f855a', padding: '6px 10px', borderRadius: 6, background: 'rgba(47,133,90,0.12)' },
   serverRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' },

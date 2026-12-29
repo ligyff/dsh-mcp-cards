@@ -6,7 +6,10 @@ import { describe, expect, it } from 'vitest'
 
 const root = join(import.meta.dirname, '..')
 // Platform modules seeded by DSH's web shell (`PLATFORM_MODULES`).
-const PLATFORM_MODULES = new Set(['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/cordis', 'zod'])
+const PLATFORM_MODULES = new Set([
+  'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/cordis', 'zod',
+  '@deepseek-ai/dsh-client-ui-primitives/client',
+])
 
 describe('client bundle contract', () => {
   it('registers under the package name and only requires platform modules at load', () => {
@@ -28,6 +31,7 @@ describe('client bundle contract', () => {
     const localRequire = createRequire(join(root, 'package.json'))
     const mod = loaded[0]!.factory((id: string) => {
       if (!PLATFORM_MODULES.has(id)) throw new Error(`Client bundle requires non-platform module: ${id}`)
+      if (id === '@deepseek-ai/dsh-client-ui-primitives/client') return {}
       return localRequire(id)
     }) as { apply: unknown; inject: string[] }
     expect(mod.inject).toContain('connection')

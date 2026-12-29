@@ -122,8 +122,9 @@ function createServerManager(ctx: Context, config: PluginConfig) {
     async save(next: Record<string, ServerEntry>): Promise<void> {
       const editor = ctx.get('configEditor')
       if (editor === undefined) throw new Error('configEditor service is unavailable in this profile')
-      const entry = editor.entries().find(item => item.options.id === 'mcp-cards')
-      if (entry === undefined) throw new Error('Loader entry "mcp-cards" was not found')
+      const rowId = ctx.fiber.entry?.options.id ?? 'mcp-cards'
+      const entry = editor.entries().find(item => item.options.id === rowId)
+      if (entry === undefined) throw new Error(`Loader entry "${rowId}" was not found`)
       await editor.editRow(entry, (current) => {
         const nextConfig: Record<string, unknown> = { ...current, servers: next }
         // Once managed through the `servers` map, drop legacy top-level single-server fields so they cannot reappear.

@@ -52,9 +52,9 @@
         transport: streamable-http
         enabled: true
         url: https://your-mcp-endpoint.example.com/mcp
+        # headers 按目标 MCP 服务的要求填写，不需要鉴权时可省略
         headers:
           Authorization: Bearer <token>
-          X-Account-Id: <account-id>
         toolCallTimeoutMs: 60000
 ```
 
