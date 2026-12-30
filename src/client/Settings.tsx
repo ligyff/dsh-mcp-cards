@@ -271,6 +271,24 @@ export function Settings({ view, connection, onSaved }: {
     }
   }
 
+  const handleRefreshTools = async (s: ServerListItem) => {
+    setNotice(null)
+    setError(null)
+    setBusy(true)
+    try {
+      await rpcValue(connection, 'servers/refresh-tools', { serverName: s.serverName }, undefined)
+      const list = await refresh()
+      const updated = list.find(item => item.serverName === s.serverName)
+      setNotice(`已刷新 ${s.serverName} 的工具列表（${updated?.toolCount ?? s.toolCount} 个模型工具）`)
+      onSaved?.()
+    } catch (e) {
+      await refresh().catch(() => undefined)
+      setError(`刷新工具失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const updateRow = (index: number, change: Partial<HeaderRow>) => {
     if (editing === null) return
     setEditing({
@@ -322,6 +340,11 @@ export function Settings({ view, connection, onSaved }: {
                   {s.enabled && !s.connected && (
                     <Button variant="primary" size="sm" disabled={busy} onClick={() => void handleRetry(s)}>
                       重试连接
+                    </Button>
+                  )}
+                  {s.enabled && s.connected && (
+                    <Button variant="outline" size="sm" disabled={busy} onClick={() => void handleRefreshTools(s)}>
+                      刷新工具
                     </Button>
                   )}
                   <Button variant="outline" size="sm" disabled={busy} onClick={() => void handleToggle(s)}>

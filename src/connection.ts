@@ -6,7 +6,10 @@ import type { ConnectedMcpClient } from './index.ts'
 
 const IMPLEMENTATION = { name: 'dsh-mcp-cards', version: '0.1.1' }
 
-export async function createMcpClient(config: ResolvedServerConfig): Promise<ConnectedMcpClient> {
+export async function createMcpClient(
+  config: ResolvedServerConfig,
+  onToolsChanged?: () => void,
+): Promise<ConnectedMcpClient> {
   const client = new Client(IMPLEMENTATION, {
     capabilities: {
       extensions: {
@@ -15,6 +18,15 @@ export async function createMcpClient(config: ResolvedServerConfig): Promise<Con
         },
       },
     },
+    ...(onToolsChanged === undefined ? {} : {
+      listChanged: {
+        tools: {
+          autoRefresh: false,
+          debounceMs: 300,
+          onChanged: () => { onToolsChanged() },
+        },
+      },
+    }),
   })
   const transport = config.transport === 'stdio'
     ? new StdioClientTransport({
@@ -36,7 +48,7 @@ export async function createMcpClient(config: ResolvedServerConfig): Promise<Con
 
   return {
     client: {
-      listTools: params => client.listTools(params),
+      listTools: (params, options) => client.listTools(params, options),
       listResources: params => client.listResources(params),
       readResource: params => client.readResource(params),
       callTool: (request, options) => client.callTool(request, options),

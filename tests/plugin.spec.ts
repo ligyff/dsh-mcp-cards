@@ -182,4 +182,55 @@ describe('MCP Apps plugin (dsh-mcp-cards)', () => {
     await fiber.dispose()
     expect(tools.size).toBe(0)
   })
+
+  it('refreshes registered tools on manual refresh and on server notification', async () => {
+    const { ctx, tools, handlers } = setupHost()
+    let version = 1
+    let fail = false
+    let notify: (() => void) | undefined
+    const client = {
+      async listTools() {
+        if (fail) throw new Error('list failed')
+        return { tools: [{ name: `tool_v${version}`, inputSchema: { type: 'object' } }] }
+      },
+      async listResources() { return { resources: [] } },
+      async readResource() { return { contents: [] } },
+      async callTool() { return { content: [] } },
+    }
+    const factory = vi.fn(async (_cfg: unknown, onToolsChanged?: () => void) => {
+      notify = onToolsChanged
+      return { client, close: vi.fn() }
+    })
+    const config = makeConfig({
+      demo: { transport: 'streamable-http', enabled: true, url: 'https://a.test/mcp', headers: {}, command: '', args: [], env: {}, cwd: '', toolCallTimeoutMs: 5000 },
+    })
+    const fiber = ctx.plugin({
+      inject: ['tools', 'connection', 'agents'],
+      apply: c => applyWithClientFactory(c, config, factory as never),
+    })
+    await fiber.await()
+    const rpc = handlers.get('/mcp-apps')!
+    const signal = new AbortController().signal
+    const peer = { principal: { kind: 'owner' } }
+
+    expect(tools.has('mcp__demo__tool_v1')).toBe(true)
+    version = 2
+    const refreshed = await rpc('servers/refresh-tools', { serverName: 'demo' }, signal, peer) as { ok: boolean }
+    expect(refreshed.ok).toBe(true)
+    expect(tools.has('mcp__demo__tool_v1')).toBe(false)
+    expect(tools.has('mcp__demo__tool_v2')).toBe(true)
+
+    version = 3
+    notify?.()
+    await vi.waitFor(() => expect(tools.has('mcp__demo__tool_v3')).toBe(true))
+    expect(tools.has('mcp__demo__tool_v2')).toBe(false)
+
+    fail = true
+    const failed = await rpc('servers/refresh-tools', { serverName: 'demo' }, signal, peer) as { ok: boolean }
+    expect(failed.ok).toBe(false)
+    expect(tools.has('mcp__demo__tool_v3')).toBe(true)
+
+    await fiber.dispose()
+    expect(tools.size).toBe(0)
+  })
 })

@@ -8,7 +8,7 @@ import type { ContentBlock, MessageSource, UserMessage } from '@deepseek-ai/dsh-
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { ConfigSchema, resolveServerConfigs, SERVER_NAME_PATTERN, type Config as PluginConfig, type ResolvedServerConfig, type ServerEntry } from './config.ts'
 import { createMcpClient } from './connection.ts'
-import { discoverTools, type McpClientLike } from './protocol.ts'
+import { discoverTools, type AppToolDescriptor, type McpClientLike } from './protocol.ts'
 import { createToolDefinitions, type ToolCallingClient } from './tools.ts'
 import { createRpcHandler, type AppSessionBridge, type ServerRuntime } from './rpc.ts'
 
@@ -33,7 +33,10 @@ export interface ConnectedMcpClient {
   close(): void | Promise<void>
 }
 
-export type ClientFactory = (config: ResolvedServerConfig) => Promise<ConnectedMcpClient>
+export type ClientFactory = (
+  config: ResolvedServerConfig,
+  onToolsChanged?: () => void,
+) => Promise<ConnectedMcpClient>
 
 /** Mount all enabled MCP Apps servers declared in `config` on one shared plugin instance. */
 export async function applyWithClientFactory(
@@ -47,29 +50,92 @@ export async function applyWithClientFactory(
 
   const mount = async (server: ResolvedServerConfig): Promise<void> => {
     let connected: ConnectedMcpClient | undefined
-    const disposers: (() => void)[] = []
+    let disposers: (() => void)[] = []
+    let runtime: ServerRuntime | undefined
+    let pendingRefresh = false
+    let disposed = false
+    let refreshChain: Promise<void> = Promise.resolve()
+
+    const registerTools = (
+      client: McpClientLike & ToolCallingClient,
+      descriptors: readonly AppToolDescriptor[],
+    ): (() => void)[] => {
+      const definitions = createToolDefinitions(client, descriptors, server.serverName, server.toolCallTimeoutMs)
+      const registered: (() => void)[] = []
+      try {
+        for (const definition of definitions) registered.push(ctx.tools.register(definition))
+      } catch (error) {
+        for (const disposer of registered.reverse()) disposer()
+        throw error
+      }
+      return registered
+    }
+
+    const syncTools = async (): Promise<void> => {
+      if (disposed) return
+      if (runtime === undefined) {
+        pendingRefresh = true
+        return
+      }
+      const descriptors = await discoverTools(runtime.client, server.serverName, { refresh: true })
+      if (disposed) return
+      const previousDescriptors = runtime.descriptors
+      for (const disposer of disposers) disposer()
+      try {
+        disposers = registerTools(runtime.client, descriptors)
+      } catch (error) {
+        disposers = []
+        try {
+          disposers = registerTools(runtime.client, previousDescriptors)
+        } catch (rollbackError) {
+          ctx.logger.error(
+            `mcp-apps(${server.serverName}): failed to restore tools after refresh: ${String(rollbackError)}`,
+          )
+        }
+        throw error
+      }
+      runtime.descriptors = descriptors
+      errors.delete(server.serverName)
+    }
+
+    const refresh = (): Promise<void> => {
+      refreshChain = refreshChain.then(syncTools, syncTools)
+      return refreshChain
+    }
+
+    const reportRefreshError = (error: unknown): void => {
+      ctx.logger.error(`mcp-apps(${server.serverName}): tool refresh failed: ${String(error)}`)
+    }
+
     try {
       validateServer(server)
       const startedAt = Date.now()
-      connected = await factory(server)
+      connected = await factory(server, () => { void refresh().catch(reportRefreshError) })
       const client = connected.client
       const close = connected.close.bind(connected)
       const descriptors = await discoverTools(client, server.serverName)
-      const definitions = createToolDefinitions(client, descriptors, server.serverName, server.toolCallTimeoutMs)
-      for (const definition of definitions) disposers.push(ctx.tools.register(definition))
-      ctx.effect(() => () => {
-        for (const disposer of disposers) disposer()
-        return close()
-      }, `mcp-apps(${server.serverName}): connection`)
-      runtimes.set(server.serverName, {
+      disposers = registerTools(client, descriptors)
+      runtime = {
         serverName: server.serverName,
         client,
         descriptors,
         toolCallTimeoutMs: server.toolCallTimeoutMs,
         latencyMs: Date.now() - startedAt,
-      })
+        refreshTools: refresh,
+      }
+      ctx.effect(() => () => {
+        disposed = true
+        for (const disposer of disposers) disposer()
+        return close()
+      }, `mcp-apps(${server.serverName}): connection`)
+      runtimes.set(server.serverName, runtime)
       errors.delete(server.serverName)
+      if (pendingRefresh) {
+        pendingRefresh = false
+        void refresh().catch(reportRefreshError)
+      }
     } catch (error) {
+      disposed = true
       for (const disposer of disposers.reverse()) disposer()
       if (connected !== undefined) await Promise.resolve(connected.close()).catch(() => undefined)
       errors.set(server.serverName, error instanceof Error ? error.message : String(error))

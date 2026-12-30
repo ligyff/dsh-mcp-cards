@@ -7,9 +7,10 @@ import type { ToolCallingClient } from './tools.ts'
 export interface ServerRuntime {
   serverName: string
   client: McpClientLike & ToolCallingClient
-  descriptors: readonly AppToolDescriptor[]
+  descriptors: AppToolDescriptor[]
   toolCallTimeoutMs: number
   latencyMs: number
+  refreshTools(): Promise<void>
 }
 
 const readResourceInput = z.object({
@@ -44,7 +45,7 @@ const serverSaveInput = z.object({
   enabled: z.boolean().default(true),
   toolCallTimeoutMs: z.number().min(1000).default(60_000),
 }).strict()
-const serverDeleteInput = z.object({ serverName: z.string().min(1) }).strict()
+const serverNameInput = z.object({ serverName: z.string().min(1) }).strict()
 
 export interface AppSessionBridge {
   injectContext(input: z.infer<typeof injectContextInput>): void
@@ -146,8 +147,15 @@ export function createRpcHandler(
           return success(list)
         }
         case 'servers/retry': {
-          const input = serverDeleteInput.parse(payload)
+          const input = serverNameInput.parse(payload)
           if (!runtimes.has(input.serverName)) await manager.retry(input.serverName)
+          return success({})
+        }
+        case 'servers/refresh-tools': {
+          const input = serverNameInput.parse(payload)
+          const runtime = runtimes.get(input.serverName)
+          if (runtime === undefined) throw new Error(`MCP Apps server "${input.serverName}" is not connected`)
+          await runtime.refreshTools()
           return success({})
         }
         case 'servers/save': {
@@ -173,7 +181,7 @@ export function createRpcHandler(
           return success({ saved: true, serverName: input.serverName })
         }
         case 'servers/delete': {
-          const input = serverDeleteInput.parse(payload)
+          const input = serverNameInput.parse(payload)
           const next: Record<string, ServerEntry> = {}
           for (const [name, existing] of Object.entries(manager.configured())) {
             if (name !== input.serverName) next[name] = existing

@@ -11,7 +11,10 @@ export type McpUiResourceCsp = Record<string, unknown>
 export type McpUiResourcePermissions = Record<string, Record<string, never>>
 
 export interface McpClientLike {
-  listTools(params?: { cursor?: string }): Promise<{ tools: Tool[]; nextCursor?: string }>
+  listTools(
+    params?: { cursor?: string },
+    options?: { cacheMode?: 'use' | 'refresh' | 'bypass' },
+  ): Promise<{ tools: Tool[]; nextCursor?: string }>
   listResources(params?: { cursor?: string }): Promise<{ resources: ResourceListing[]; nextCursor?: string }>
   readResource(params: { uri: string }): Promise<{ contents: ResourceContent[] }>
 }
@@ -61,12 +64,19 @@ export function publicToolName(serverName: string, rawName: string): string {
   return `${normalized.slice(0, MAX_PUBLIC_NAME_LENGTH - HASH_LENGTH - 1)}_${hash}`
 }
 
-export async function discoverTools(client: McpClientLike, serverName: string): Promise<AppToolDescriptor[]> {
+export async function discoverTools(
+  client: McpClientLike,
+  serverName: string,
+  options?: { refresh?: boolean },
+): Promise<AppToolDescriptor[]> {
   const descriptors: AppToolDescriptor[] = []
   const names = new Set<string>()
   let cursor: string | undefined
   do {
-    const page = await client.listTools(cursor === undefined ? undefined : { cursor })
+    const page = await client.listTools(
+      cursor === undefined ? undefined : { cursor },
+      options?.refresh === true ? { cacheMode: 'refresh' } : undefined,
+    )
     for (const tool of page.tools) {
       if (names.has(tool.name)) throw new Error(`MCP server listed tool ${JSON.stringify(tool.name)} more than once`)
       names.add(tool.name)
