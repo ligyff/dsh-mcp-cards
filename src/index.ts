@@ -42,13 +42,46 @@ export async function applyWithClientFactory(
   factory: ClientFactory,
 ): Promise<void> {
   const runtimes = new Map<string, ServerRuntime>()
+  const errors = new Map<string, string>()
   const configs = resolveServerConfigs(config)
+
+  const mount = async (server: ResolvedServerConfig): Promise<void> => {
+    let connected: ConnectedMcpClient | undefined
+    const disposers: (() => void)[] = []
+    try {
+      validateServer(server)
+      const startedAt = Date.now()
+      connected = await factory(server)
+      const client = connected.client
+      const close = connected.close.bind(connected)
+      const descriptors = await discoverTools(client, server.serverName)
+      const definitions = createToolDefinitions(client, descriptors, server.serverName, server.toolCallTimeoutMs)
+      for (const definition of definitions) disposers.push(ctx.tools.register(definition))
+      ctx.effect(() => () => {
+        for (const disposer of disposers) disposer()
+        return close()
+      }, `mcp-apps(${server.serverName}): connection`)
+      runtimes.set(server.serverName, {
+        serverName: server.serverName,
+        client,
+        descriptors,
+        toolCallTimeoutMs: server.toolCallTimeoutMs,
+        latencyMs: Date.now() - startedAt,
+      })
+      errors.delete(server.serverName)
+    } catch (error) {
+      for (const disposer of disposers.reverse()) disposer()
+      if (connected !== undefined) await Promise.resolve(connected.close()).catch(() => undefined)
+      errors.set(server.serverName, error instanceof Error ? error.message : String(error))
+      throw error
+    }
+  }
+
   let connectedCount = 0
   for (const server of Object.values(configs)) {
     if (!server.enabled) continue
-    validateServer(server)
     try {
-      await mountServer(ctx, server, factory, runtimes)
+      await mount(server)
       connectedCount++
     } catch (error) {
       ctx.logger.error(`mcp-apps(${server.serverName}): startup failed: ${String(error)}`)
@@ -57,11 +90,11 @@ export async function applyWithClientFactory(
   }
 
   const sessions = createSessionBridge(ctx)
-  const manager = createServerManager(ctx, config)
+  const manager = createServerManager(ctx, config, mount)
   ctx.effect(
     () => ctx.connection.rpc.handle(
       '/mcp-apps',
-      createRpcHandler(runtimes, config.toolCallTimeoutMs, sessions, manager),
+      createRpcHandler(runtimes, errors, config.toolCallTimeoutMs, sessions, manager),
     ),
     'mcp-apps: client RPC',
   )
@@ -84,33 +117,11 @@ function validateServer(server: ResolvedServerConfig): void {
   }
 }
 
-async function mountServer(
+function createServerManager(
   ctx: Context,
-  server: ResolvedServerConfig,
-  factory: ClientFactory,
-  runtimes: Map<string, ServerRuntime>,
-): Promise<void> {
-  const connected = await factory(server)
-  ctx.effect(() => () => connected.close(), `mcp-apps(${server.serverName}): connection`)
-  const descriptors = await discoverTools(connected.client, server.serverName)
-  const definitions = createToolDefinitions(
-    connected.client,
-    descriptors,
-    server.serverName,
-    server.toolCallTimeoutMs,
-  )
-  for (const definition of definitions) {
-    ctx.effect(() => ctx.tools.register(definition), `mcp-apps(${server.serverName}): ${definition.name}`)
-  }
-  runtimes.set(server.serverName, {
-    serverName: server.serverName,
-    client: connected.client,
-    descriptors,
-    toolCallTimeoutMs: server.toolCallTimeoutMs,
-  })
-}
-
-function createServerManager(ctx: Context, config: PluginConfig) {
+  config: PluginConfig,
+  mount: (server: ResolvedServerConfig) => Promise<void>,
+) {
   return {
     configured(): Record<string, ServerEntry> {
       const resolved = resolveServerConfigs(config)
@@ -133,6 +144,12 @@ function createServerManager(ctx: Context, config: PluginConfig) {
         }
         return nextConfig
       })
+    },
+    async retry(serverName: string): Promise<void> {
+      const server = resolveServerConfigs(config)[serverName]
+      if (server === undefined) throw new Error(`MCP Apps server "${serverName}" is not configured`)
+      if (!server.enabled) throw new Error(`MCP Apps server "${serverName}" is disabled`)
+      await mount(server)
     },
   }
 }

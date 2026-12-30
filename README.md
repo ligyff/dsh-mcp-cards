@@ -36,7 +36,7 @@
    - 服务器标识（字母/数字/下划线/短横线，如 `my-server`；对应工具前缀 `mcp__<标识>__*`）；
    - 连接方式：`Streamable HTTP`（填 URL + 请求头，每行 `Key: Value`）或 `stdio`（填命令与参数）；
    - 是否立即启用。
-4. 点击 **保存并生效**。插件通过 DSH 的 `configEditor` 将配置原子写入当前 profile 的 `cordis.patch.yml` 并热重载本插件行（行 id 为 `mcp-cards`），**无需重启 DSH**。保存后列表会显示连接状态（已连接/未连接）、模型工具数和卡片数。
+4. 点击 **保存并生效**。插件通过 DSH 的 `configEditor` 将配置原子写入当前 profile 的 `cordis.patch.yml` 并热重载本插件行（行 id 为 `mcp-cards`），**无需重启 DSH**。保存后列表会显示连接状态、传输方式、鉴权方式、超时与工具数；展开可查看工具明细，未连接时显示失败原因并支持重试连接。
 
 > 说明：DSH 连接器页自带的“添加 MCP 服务器”创建的是普通 `mcp-client`，只提供文本工具、不渲染卡片；需要卡片的 MCP 请在本插件详情页添加。每个服务器使用不同的 `serverName` 标识，并避免与已有 `mcp-client` 的 `serverName` 重复，以免工具前缀冲突。
 

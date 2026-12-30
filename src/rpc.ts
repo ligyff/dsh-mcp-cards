@@ -9,6 +9,7 @@ export interface ServerRuntime {
   client: McpClientLike & ToolCallingClient
   descriptors: readonly AppToolDescriptor[]
   toolCallTimeoutMs: number
+  latencyMs: number
 }
 
 const readResourceInput = z.object({
@@ -53,12 +54,14 @@ export interface AppSessionBridge {
 export interface ServerManagerBridge {
   configured(): Record<string, ServerEntry & { enabled: boolean }>
   save(next: Record<string, ServerEntry>): Promise<void>
+  retry(serverName: string): Promise<void>
 }
 
 export type AppRpcClient = McpClientLike & ToolCallingClient
 
 export function createRpcHandler(
   runtimes: Map<string, ServerRuntime>,
+  errors: ReadonlyMap<string, string>,
   toolCallTimeoutMs: number,
   sessions: AppSessionBridge,
   manager: ServerManagerBridge,
@@ -130,9 +133,22 @@ export function createRpcHandler(
               connected: runtime !== undefined,
               toolCount: runtime?.descriptors.filter(d => d.modelVisible).length ?? 0,
               uiToolCount: runtime?.descriptors.filter(d => d.resourceUri !== undefined).length ?? 0,
+              latencyMs: runtime?.latencyMs ?? null,
+              lastError: errors.get(name) ?? null,
+              tools: runtime?.descriptors.map(tool => ({
+                name: tool.rawName,
+                description: tool.description ?? '',
+                resourceUri: tool.resourceUri ?? null,
+                modelVisible: tool.modelVisible,
+              })) ?? [],
             }
           })
           return success(list)
+        }
+        case 'servers/retry': {
+          const input = serverDeleteInput.parse(payload)
+          if (!runtimes.has(input.serverName)) await manager.retry(input.serverName)
+          return success({})
         }
         case 'servers/save': {
           const input = serverSaveInput.parse(payload)

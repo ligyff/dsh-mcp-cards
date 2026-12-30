@@ -143,4 +143,43 @@ describe('MCP Apps plugin (dsh-mcp-cards)', () => {
     expect(injectedMsg.content[1]!.text).toBe('{"phaseId":3,"subjectId":37}')
     await fiber.dispose()
   })
+
+  it('lists tool details and retries a failed server', async () => {
+    const { ctx, tools, handlers } = setupHost()
+    let fail = true
+    const factory = vi.fn(async () => {
+      if (fail) throw new Error('boom')
+      return { client: fakeClient('demo_form', 'ui://example/form'), close: vi.fn() }
+    })
+    const config = makeConfig({
+      flaky: { transport: 'streamable-http', enabled: true, url: 'https://a.test/mcp', headers: {}, command: '', args: [], env: {}, cwd: '', toolCallTimeoutMs: 5000 },
+    })
+    const fiber = ctx.plugin({
+      inject: ['tools', 'connection', 'agents'],
+      apply: c => applyWithClientFactory(c, config, factory as never),
+    })
+    await fiber.await()
+    const rpc = handlers.get('/mcp-apps')!
+    const signal = new AbortController().signal
+    const peer = { principal: { kind: 'owner' } }
+
+    const before = await rpc('servers/list', null, signal, peer) as { value: { connected: boolean; lastError: string | null }[] }
+    expect(before.value[0]!.connected).toBe(false)
+    expect(before.value[0]!.lastError).toBe('boom')
+
+    fail = false
+    const retried = await rpc('servers/retry', { serverName: 'flaky' }, signal, peer) as { ok: boolean }
+    expect(retried.ok).toBe(true)
+    expect(tools.has('mcp__flaky__demo_form')).toBe(true)
+
+    const after = await rpc('servers/list', null, signal, peer) as {
+      value: { connected: boolean; lastError: string | null; latencyMs: number | null; tools: { name: string }[] }[]
+    }
+    expect(after.value[0]!.connected).toBe(true)
+    expect(after.value[0]!.lastError).toBeNull()
+    expect(after.value[0]!.latencyMs).not.toBeNull()
+    expect(after.value[0]!.tools.map(t => t.name)).toEqual(['demo_form', 'app_only_tool', 'get_subject_stage'])
+    await fiber.dispose()
+    expect(tools.size).toBe(0)
+  })
 })

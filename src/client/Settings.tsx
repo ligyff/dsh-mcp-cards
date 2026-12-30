@@ -16,6 +16,16 @@ export interface ServerListItem {
   connected: boolean
   toolCount: number
   uiToolCount: number
+  latencyMs: number | null
+  lastError: string | null
+  tools: ServerToolItem[]
+}
+
+export interface ServerToolItem {
+  name: string
+  description: string
+  resourceUri: string | null
+  modelVisible: boolean
 }
 
 interface HeaderRow {
@@ -39,6 +49,16 @@ interface FormState {
 }
 
 const SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/
+
+function authLabel(headers: Record<string, string>): string {
+  const keys = Object.keys(headers)
+  if (keys.some(key => key.toLowerCase() === 'authorization')) return 'Bearer 已配置'
+  return keys.length > 0 ? `请求头 ${keys.length} 个` : '无鉴权'
+}
+
+function formatTimeout(ms: number): string {
+  return ms % 1000 === 0 ? `${ms / 1000}s` : `${(ms / 1000).toFixed(1)}s`
+}
 
 export function Settings({ view, connection, onSaved }: {
   view: 'summary' | 'page'
@@ -234,6 +254,23 @@ export function Settings({ view, connection, onSaved }: {
     }
   }
 
+  const handleRetry = async (s: ServerListItem) => {
+    setNotice(null)
+    setError(null)
+    setBusy(true)
+    try {
+      await rpcValue(connection, 'servers/retry', { serverName: s.serverName }, undefined)
+      await refresh()
+      setNotice(`已重新连接 ${s.serverName}`)
+      onSaved?.()
+    } catch (e) {
+      await refresh().catch(() => undefined)
+      setError(`重试失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const updateRow = (index: number, change: Partial<HeaderRow>) => {
     if (editing === null) return
     setEditing({
@@ -268,21 +305,25 @@ export function Settings({ view, connection, onSaved }: {
           servers.map(s => (
             <div key={s.serverName} style={S.card}>
               <div style={S.serverRow}>
-                <div>
+                <div style={S.cardMain}>
                   <div style={S.serverNameRow}>
                     <strong>{s.serverName}</strong>
                     <span style={s.enabled ? (s.connected ? S.badgeOk : S.badgeWarn) : S.badgeOff}>
                       {!s.enabled ? '已停用' : s.connected ? '已连接' : '未连接'}
                     </span>
-                    <span style={S.hint}>
-                      {s.transport === 'stdio' ? `stdio · ${s.command} ${s.args.join(' ')}` : s.url}
-                    </span>
+                    <span style={S.badgeSoft}>{s.transport === 'stdio' ? '本地命令' : 'Streamable HTTP'}</span>
+                    <span style={S.badgeSoft}>{authLabel(s.headers)}</span>
                   </div>
-                  <div style={S.hint}>
-                    模型工具 {s.toolCount} 个 · 交互卡片 {s.uiToolCount} 个 · 工具前缀 mcp__{s.serverName}__*
+                  <div style={S.endpoint} title={s.transport === 'stdio' ? `${s.command} ${s.args.join(' ')}`.trim() : s.url}>
+                    {s.transport === 'stdio' ? `${s.command} ${s.args.join(' ')}`.trim() : s.url}
                   </div>
                 </div>
                 <div style={S.actions}>
+                  {s.enabled && !s.connected && (
+                    <Button variant="primary" size="sm" disabled={busy} onClick={() => void handleRetry(s)}>
+                      重试连接
+                    </Button>
+                  )}
                   <Button variant="outline" size="sm" disabled={busy} onClick={() => void handleToggle(s)}>
                     {s.enabled ? '停用' : '启用'}
                   </Button>
@@ -290,6 +331,39 @@ export function Settings({ view, connection, onSaved }: {
                   <Button variant="ghost" size="sm" disabled={busy} onClick={() => void handleDelete(s)}>删除</Button>
                 </div>
               </div>
+              {s.enabled && !s.connected && s.lastError !== null && (
+                <div style={S.connError}>连接失败：{s.lastError}</div>
+              )}
+              {s.enabled ? (
+                <div style={S.statsRow}>
+                  <span style={S.stat}><b>{s.toolCount}</b> 模型工具</span>
+                  <span style={S.stat}><b>{s.uiToolCount}</b> 交互卡片</span>
+                  <span style={S.stat}>超时 <b>{formatTimeout(s.toolCallTimeoutMs)}</b></span>
+                  {s.connected && s.latencyMs !== null && <span style={S.stat}>延迟 <b>{s.latencyMs}ms</b></span>}
+                </div>
+              ) : (
+                <div style={S.hint}>停用后不会连接服务器，也不会向模型注册任何工具。</div>
+              )}
+              {s.tools.length > 0 && (
+                <details style={S.details} className="mcp-apps-details">
+                  <summary style={S.summary}>
+                    <span style={S.chev} className="mcp-apps-chev">▶</span>查看 {s.tools.length} 个工具
+                  </summary>
+                  <div style={S.toolList}>
+                    {s.tools.map(tool => (
+                      <div key={tool.name} style={S.tool}>
+                        <div style={S.toolHead}>
+                          <span style={S.toolName}>{tool.name}</span>
+                          {tool.modelVisible && <span style={S.badgeBlue}>模型可见</span>}
+                          {tool.resourceUri !== null && <span style={S.badgePurple}>交互卡片</span>}
+                        </div>
+                        {tool.description !== '' && <div style={S.toolDesc}>{tool.description}</div>}
+                        {tool.resourceUri !== null && <div style={S.toolUri}>{tool.resourceUri}</div>}
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
             </div>
           ))
         )}
@@ -454,6 +528,9 @@ const DIALOG_CSS = `
 .mcp-apps-row > span { width: 100%; box-sizing: border-box; }
 .mcp-apps-add { height: 32px; font-size: 13px; border: 1px dashed var(--dsw-alias-border-l3); border-radius: 8px; justify-content: center; }
 .mcp-apps-form-error { font-size: 12px; line-height: 18px; color: #e05a5a; padding: 8px 10px; border-radius: 6px; background: rgba(224,90,90,0.1); }
+.mcp-apps-details > summary { list-style: none; }
+.mcp-apps-details > summary::-webkit-details-marker { display: none; }
+.mcp-apps-details[open] .mcp-apps-chev { transform: rotate(90deg); }
 `
 
 const S: Record<string, React.CSSProperties> = {
@@ -473,8 +550,25 @@ const S: Record<string, React.CSSProperties> = {
   error: { fontSize: 12, color: '#e05a5a', padding: '6px 10px', borderRadius: 6, background: 'rgba(224,90,90,0.1)' },
   notice: { fontSize: 12, color: '#2f855a', padding: '6px 10px', borderRadius: 6, background: 'rgba(47,133,90,0.12)' },
   serverRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' },
+  cardMain: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 },
   serverNameRow: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 13 },
+  endpoint: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 11.5, opacity: 0.68, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' },
+  statsRow: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  stat: { fontSize: 11.5, opacity: 0.78, background: 'rgba(128,128,128,0.14)', borderRadius: 6, padding: '2px 7px', whiteSpace: 'nowrap' },
+  connError: { fontSize: 12, color: '#e05a5a', padding: '6px 10px', borderRadius: 6, background: 'rgba(224,90,90,0.1)', wordBreak: 'break-word' },
+  details: { borderTop: '1px solid color-mix(in srgb, currentColor 10%, transparent)', paddingTop: 8 },
+  summary: { cursor: 'pointer', fontSize: 12, opacity: 0.75, width: 'fit-content', userSelect: 'none' },
+  chev: { display: 'inline-block', fontSize: 10, marginRight: 6, transition: 'transform 0.15s ease' },
+  toolList: { display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 },
+  tool: { display: 'flex', flexDirection: 'column', gap: 2, padding: '8px 10px', borderRadius: 8, background: 'rgba(128,128,128,0.08)', border: '1px solid color-mix(in srgb, currentColor 8%, transparent)' },
+  toolHead: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  toolName: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 11.5, wordBreak: 'break-all' },
+  toolDesc: { fontSize: 12, opacity: 0.68 },
+  toolUri: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 11, opacity: 0.48, wordBreak: 'break-all' },
   badgeOk: { fontSize: 11, padding: '1px 7px', borderRadius: 99, background: 'rgba(47,133,90,0.18)', color: '#38a169' },
   badgeWarn: { fontSize: 11, padding: '1px 7px', borderRadius: 99, background: 'rgba(214,158,46,0.18)', color: '#d69e2e' },
   badgeOff: { fontSize: 11, padding: '1px 7px', borderRadius: 99, background: 'rgba(128,128,128,0.18)', opacity: 0.8 },
+  badgeSoft: { fontSize: 11, padding: '1px 7px', borderRadius: 99, background: 'rgba(128,128,128,0.18)', opacity: 0.85 },
+  badgeBlue: { fontSize: 11, padding: '1px 7px', borderRadius: 99, background: 'rgba(96,165,250,0.14)', color: '#60a5fa' },
+  badgePurple: { fontSize: 11, padding: '1px 7px', borderRadius: 99, background: 'rgba(167,139,250,0.14)', color: '#a78bfa' },
 }

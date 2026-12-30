@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>MCP Apps 服务器卡片示例</title>
+<style>
+  :root{--bg:#1b1c1e;--card:#202124;--border:rgba(255,255,255,.12);--soft:rgba(255,255,255,.07);--text:#e8eaed;--muted:rgba(232,234,237,.62);--faint:rgba(232,234,237,.42);--green:#38a169;--green-bg:rgba(47,133,90,.18);--amber:#d69e2e;--amber-bg:rgba(214,158,46,.16);--purple:#a78bfa;--purple-bg:rgba(167,139,250,.14);--blue:#60a5fa;--blue-bg:rgba(96,165,250,.14);--red:#e05a5a;--red-bg:rgba(224,90,90,.10);--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}
+  *{box-sizing:border-box;}
+  body{margin:0;padding:24px 16px;background:var(--bg);color:var(--text);font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;}
+  .page{max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:12px;}
+  h1{font-size:15px;margin:0 0 4px;}
+  .label{font-size:12px;color:var(--faint);margin:8px 0 -2px;display:flex;align-items:center;gap:8px;}
+  .label::after{content:"";flex:1;height:1px;background:var(--soft);}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:10px;}
+  .top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;}
+  .id{min-width:0;display:flex;flex-direction:column;gap:4px;}
+  .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+  .name{font-size:13px;font-weight:600;}
+  .badge{display:inline-flex;align-items:center;gap:4px;font-size:11px;line-height:16px;padding:1px 7px;border-radius:99px;white-space:nowrap;}
+  .ok{background:var(--green-bg);color:var(--green);}
+  .warn{background:var(--amber-bg);color:var(--amber);}
+  .off{background:rgba(128,128,128,.18);color:var(--muted);}
+  .soft-b{background:rgba(255,255,255,.06);color:var(--muted);}
+  .purple{background:var(--purple-bg);color:var(--purple);}
+  .blue{background:var(--blue-bg);color:var(--blue);}
+  .dot{width:6px;height:6px;border-radius:50%;background:currentColor;}
+  .actions{display:flex;gap:6px;flex-shrink:0;}
+  .btn{font:inherit;font-size:12px;line-height:18px;color:var(--text);background:transparent;border:1px solid var(--border);border-radius:7px;padding:3px 9px;cursor:pointer;white-space:nowrap;}
+  .btn:hover{background:rgba(255,255,255,.06);}
+  .btn.ghost{border-color:transparent;color:var(--muted);}
+  .btn.primary{border-color:rgba(56,161,105,.5);color:var(--green);}
+  .endpoint{font-family:var(--mono);font-size:11.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;}
+  .stats{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+  .stat{font-size:11.5px;color:var(--muted);background:rgba(255,255,255,.045);border-radius:6px;padding:2px 7px;white-space:nowrap;}
+  .stat b{font-weight:600;color:var(--text);font-size:12px;}
+  .details{border-top:1px solid var(--soft);padding-top:8px;}
+  .details>summary{list-style:none;cursor:pointer;font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;user-select:none;width:fit-content;}
+  .details>summary::-webkit-details-marker{display:none;}
+  .details>summary:hover{color:var(--text);}
+  .chev{display:inline-block;font-size:10px;transition:transform .15s ease;}
+  .details[open]>summary .chev{transform:rotate(90deg);}
+  .tools{display:flex;flex-direction:column;gap:6px;margin-top:8px;}
+  .tool{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.03);border:1px solid var(--soft);}
+  .tool-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+  .tool-name{font-family:var(--mono);font-size:11.5px;word-break:break-all;}
+  .tool-desc{font-size:12px;color:var(--muted);}
+  .tool-uri{font-family:var(--mono);font-size:11px;color:var(--faint);word-break:break-all;}
+  .err{font-size:12px;color:var(--red);background:var(--red-bg);border-radius:7px;padding:7px 9px;}
+  .err code{font-family:var(--mono);font-size:11.5px;}
+  .hint{font-size:12px;color:var(--faint);line-height:1.6;}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>MCP Apps 服务器卡片 · 详情展示示例</h1>
+
+  <div class="label">已连接 · 折叠态（默认）</div>
+  <div class="card">
+    <div class="top">
+      <div class="id">
+        <div class="row">
+          <span class="name">lesson-test</span>
+          <span class="badge ok"><span class="dot"></span>已连接</span>
+          <span class="badge soft-b">Streamable HTTP</span>
+          <span class="badge soft-b">无鉴权</span>
+        </div>
+        <div class="endpoint">https://ikeben.cn/test/api/pc/mcp/lesson</div>
+      </div>
+      <div class="actions">
+        <button class="btn">停用</button>
+        <button class="btn">编辑</button>
+        <button class="btn ghost">删除</button>
+      </div>
+    </div>
+    <div class="stats">
+      <span class="stat"><b>5</b> 模型工具</span>
+      <span class="stat"><b>1</b> 交互卡片</span>
+      <span class="stat">超时 <b>60s</b></span>
+      <span class="stat">延迟 <b>38ms</b></span>
+    </div>
+    <details class="details">
+      <summary><span class="chev">▶</span>查看 5 个工具</summary>
+      <div class="tools">
+        <div class="tool"><div class="tool-head"><span class="tool-name">suggest_lesson_titles</span><span class="badge blue">模型可见</span></div><div class="tool-desc">教案名称前缀联想，返回候选标题与归属候选。</div></div>
+        <div class="tool"><div class="tool-head"><span class="tool-name">collect_lesson_info</span><span class="badge blue">模型可见</span><span class="badge purple">交互卡片</span></div><div class="tool-desc">展示信息收集卡，收集学段、学科、教案结构等。</div><div class="tool-uri">ui://lesson-test/collect-info</div></div>
+        <div class="tool"><div class="tool-head"><span class="tool-name">get_lesson_structure</span><span class="badge blue">模型可见</span></div><div class="tool-desc">获取教案默认结构（key → 中文名）。</div></div>
+        <div class="tool"><div class="tool-head"><span class="tool-name">get_subject_stage</span><span class="badge blue">模型可见</span></div><div class="tool-desc">获取学段学科树。</div></div>
+        <div class="tool"><div class="tool-head"><span class="tool-name">get_lesson_plan_reference</span><span class="badge blue">模型可见</span></div><div class="tool-desc">后台检索参考教案。</div></div>
+      </div>
+    </details>
+  </div>
+
+  <div class="label">已连接 · 展开态</div>
+  <div class="card">
+    <div class="top">
+      <div class="id">
+        <div class="row">
+          <span class="name">scoreAnalysis</span>
+          <span class="badge ok"><span class="dot"></span>已连接</span>
+          <span class="badge soft-b">Streamable HTTP</span>
+          <span class="badge soft-b">无鉴权</span>
+        </div>
+        <div class="endpoint">http://127.0.0.1:7006/mcp/scoreAnalysis</div>
+      </div>
+      <div class="actions">
+        <button class="btn">停用</button>
+        <button class="btn">编辑</button>
+        <button class="btn ghost">删除</button>
+      </div>
+    </div>
+    <div class="stats">
+      <span class="stat"><b>4</b> 模型工具</span>
+      <span class="stat"><b>2</b> 交互卡片</span>
+      <span class="stat">超时 <b>60s</b></span>
+      <span class="stat">延迟 <b>12ms</b></span>
+    </div>
+    <details class="details" open>
+      <summary><span class="chev">▶</span>收起 4 个工具</summary>
+      <div class="tools">
+        <div class="tool"><div class="tool-head"><span class="tool-name">collect_score_analysis_info</span><span class="badge blue">模型可见</span><span class="badge purple">交互卡片</span></div><div class="tool-desc">展示成绩分析确认卡，收集并确认分析参数。</div><div class="tool-uri">ui://scoreAnalysis/confirm</div></div>
+        <div class="tool"><div class="tool-head"><span class="tool-name">show_score_analysis_result</span><span class="badge blue">模型可见</span><span class="badge purple">交互卡片</span></div><div class="tool-desc">提交成功后展示成绩分析结果卡。</div><div class="tool-uri">ui://scoreAnalysis/result</div></div>
+        <div class="tool"><div class="tool-head"><span class="tool-name">precheck_score_analysis</span><span class="badge blue">模型可见</span></div><div class="tool-desc">成绩分析预检，返回校验结果与角色建议。</div></div>
+        <div class="tool"><div class="tool-head"><span class="tool-name">submit_score_analysis</span><span class="badge blue">模型可见</span></div><div class="tool-desc">用户确认角色后提交成绩分析任务。</div></div>
+      </div>
+    </details>
+  </div>
+
+  <div class="label">未连接态</div>
+  <div class="card">
+    <div class="top">
+      <div class="id">
+        <div class="row">
+          <span class="name">physics-lab</span>
+          <span class="badge warn"><span class="dot"></span>未连接</span>
+          <span class="badge soft-b">Streamable HTTP</span>
+          <span class="badge soft-b">Bearer 已配置</span>
+        </div>
+        <div class="endpoint">http://127.0.0.1:7011/mcp</div>
+      </div>
+      <div class="actions">
+        <button class="btn primary">重试连接</button>
+        <button class="btn">编辑</button>
+        <button class="btn ghost">删除</button>
+      </div>
+    </div>
+    <div class="err">连接失败：<code>fetch failed · ECONNREFUSED 127.0.0.1:7011</code></div>
+    <div class="hint">上次尝试：2026-12-30 14:42:10</div>
+  </div>
+
+  <div class="label">已停用态</div>
+  <div class="card">
+    <div class="top">
+      <div class="id">
+        <div class="row">
+          <span class="name">legacy-tools</span>
+          <span class="badge off">已停用</span>
+          <span class="badge soft-b">本地命令</span>
+        </div>
+        <div class="endpoint">node ./legacy-server.js --port 7020</div>
+      </div>
+      <div class="actions">
+        <button class="btn">启用</button>
+        <button class="btn">编辑</button>
+        <button class="btn ghost">删除</button>
+      </div>
+    </div>
+    <div class="hint">停用后不会连接服务器，也不会向模型注册任何工具。</div>
+  </div>
+</div>
+</body>
+</html>
