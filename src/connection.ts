@@ -4,7 +4,7 @@ import { RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/app-bridge'
 import type { ResolvedServerConfig } from './config.ts'
 import type { ConnectedMcpClient } from './index.ts'
 
-const IMPLEMENTATION = { name: 'dsh-mcp-cards', version: '0.1.1' }
+const IMPLEMENTATION = { name: 'dsh-mcp-cards', version: '0.1.2' }
 
 export async function createMcpClient(
   config: ResolvedServerConfig,

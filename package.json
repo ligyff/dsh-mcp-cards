@@ -1,7 +1,7 @@
 {
   "name": "dsh-mcp-cards",
   "description": "为 DeepSeek Harness 提供标准 MCP Apps 卡片渲染与会话上下文回写，支持在插件详情页添加和管理多个 MCP Apps 服务器",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "license": "MIT",
   "author": "ligyff",
