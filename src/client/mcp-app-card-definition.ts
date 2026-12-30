@@ -49,17 +49,29 @@ export function hasMcpAppMeta(meta: unknown): boolean {
 export function createMcpAppCardDefinition(
   toolsByPublicName: ReadonlyMap<string, UiToolRegistration>,
 ): ConversationNodeDefinitionInput<TurnAppCardsState> {
+  // PTC dispatch events carry rootCallId instead of turn; map root tool/call ids to their Turn.
+  const turnByRootCallId = new Map<string, number>()
   const definition: ConversationNodeDefinition<TurnAppCardsState> = {
     kind: MCP_APP_CARD_KIND,
     target: 'chat',
     match: (event) => {
       if (event.type === 'turn/start') return { id: String(event.data.turn), role: 'start' }
       if (event.type === 'turn/end') return { id: String(event.data.turn), role: 'update' }
-      if (event.type === 'tool/call' && toolsByPublicName.has(event.data.name)) {
-        return { id: String(event.data.turn), role: 'update' }
+      if (event.type === 'tool/call') {
+        turnByRootCallId.set(String(event.data.callId), event.data.turn)
+        return toolsByPublicName.has(event.data.name) ? { id: String(event.data.turn), role: 'update' } : null
       }
       if (event.type === 'tool/result' && hasMcpAppMeta(event.data.meta)) {
         return { id: String(event.data.turn), role: 'update' }
+      }
+      if ((event as { readonly type: string }).type === 'tool/ptc-dispatch') {
+        const data = (event as unknown as { readonly data?: Record<string, unknown> }).data
+        const turn = data !== undefined && typeof data.rootCallId === 'string'
+          ? turnByRootCallId.get(data.rootCallId)
+          : undefined
+        if (turn !== undefined && data !== undefined && typeof data.name === 'string' && toolsByPublicName.has(data.name)) {
+          return { id: String(turn), role: 'update' }
+        }
       }
       return null
     },
@@ -87,6 +99,21 @@ export function createMcpAppCardDefinition(
           ...state,
           calls: state.calls.map(item => item.callId === callId ? { ...item, meta: match.event.data.meta } : item),
         }
+      }
+      if ((match.event as { readonly type: string }).type === 'tool/ptc-dispatch') {
+        const data = (match.event as unknown as { readonly data: Record<string, unknown> }).data
+        if (typeof data.name !== 'string' || typeof data.subCallId !== 'string') return state
+        const tool = toolsByPublicName.get(data.name)
+        if (tool === undefined) return state
+        const callId = data.subCallId
+        const record: AppCardCallRecord = {
+          callId,
+          tool,
+          argsRaw: JSON.stringify(data.arguments ?? {}) ?? '{}',
+          meta: data.meta,
+        }
+        if (!state.calls.some(item => item.callId === callId)) return { ...state, calls: [...state.calls, record] }
+        return { ...state, calls: state.calls.map(item => item.callId === callId ? record : item) }
       }
       return state
     },
