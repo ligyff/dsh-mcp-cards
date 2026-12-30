@@ -25,6 +25,7 @@ export async function connectViewBridge(
   sessionId: string,
   call: SettledAppCall,
   onHeight: (height: number) => void,
+  onOpenUrl: (url: string) => void,
 ): Promise<() => Promise<void>> {
   const contentWindow = iframe.contentWindow
   if (contentWindow === null) throw new Error('MCP App iframe is unavailable')
@@ -34,6 +35,7 @@ export async function connectViewBridge(
     {
       serverTools: {},
       serverResources: {},
+      openLinks: {},
       updateModelContext: { text: {}, structuredContent: {} },
       message: { text: {} },
       logging: {},
@@ -48,6 +50,10 @@ export async function connectViewBridge(
     rpcValue<ListResourcesResult>(connection, 'resources/list', { serverName: call.serverName }, extra.mcpReq.signal)
   bridge.onreadresource = async (params, extra) =>
     rpcValue<ReadResourceResult>(connection, 'resources/read-raw', { uri: params.uri, serverName: call.serverName }, extra.mcpReq.signal)
+  bridge.onopenlink = async ({ url }) => {
+    onOpenUrl(url)
+    return {}
+  }
   bridge.onmessage = async ({ content }) => {
     await rpcValue(connection, 'session/send-message', { sessionId, content }, undefined)
     return {}

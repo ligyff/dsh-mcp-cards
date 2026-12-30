@@ -10,6 +10,14 @@ import { Settings } from './Settings.tsx'
 
 export const inject = ['connection', 'slots', 'uiConversation']
 
+interface SidebarRightLike {
+  openTab(kind: string, options?: { params?: { url?: string } }): void
+}
+
+interface SidebarRightTabsLike {
+  get(kind: string): unknown
+}
+
 interface UiToolRegistration {
   serverName: string
   publicName: string
@@ -19,6 +27,22 @@ interface UiToolRegistration {
 
 export async function apply(ctx: ClientContext): Promise<void> {
   const connection = ctx.get('connection') as unknown as RpcConnection
+  const openUrlInSidebar = (url: string): void => {
+    let protocol = ''
+    try {
+      protocol = new URL(url).protocol
+    } catch {
+      return
+    }
+    if (protocol !== 'http:' && protocol !== 'https:') return
+    const sidebarRight = ctx.get('sidebarRight') as SidebarRightLike | undefined
+    const hasBrowser = (ctx.get('sidebarRightTabs') as SidebarRightTabsLike | undefined)?.get('browser') !== undefined
+    if (sidebarRight !== undefined && hasBrowser) {
+      sidebarRight.openTab('browser', { params: { url } })
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer')
+    }
+  }
   const registered = new Set<string>()
   const toolsByPublicName = new Map<string, UiToolRegistration>()
 
@@ -51,7 +75,12 @@ export async function apply(ctx: ClientContext): Promise<void> {
   ctx.slots.inject('conversation.chat.node' as never, () => ctx.slots.register(
     { name: 'conversation.chat.node', key: MCP_APP_CARD_KIND } as never,
     ((props: { node: { data: McpAppCardsChatData }; sessionId: string }) => (
-      <McpAppCardsNodeView data={props.node.data} connection={connection} sessionId={props.sessionId} />
+      <McpAppCardsNodeView
+        data={props.node.data}
+        connection={connection}
+        sessionId={props.sessionId}
+        onOpenUrl={openUrlInSidebar}
+      />
     )) as never,
   ))
 

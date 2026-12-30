@@ -53,11 +53,12 @@ export function McpAppToolView({ phase }: McpAppToolViewProps): JSX.Element {
 }
 
 export function McpAppCardsNodeView({
-  data, connection, sessionId,
+  data, connection, sessionId, onOpenUrl,
 }: {
   data: McpAppCardsChatData
   connection: RpcConnection
   sessionId: string
+  onOpenUrl: (url: string) => void
 }): JSX.Element {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, width: '100%' }} data-mcp-app-cards="">
@@ -65,17 +66,18 @@ export function McpAppCardsNodeView({
         const call = resolveAppCall(item.argsRaw, item.meta, item.tool)
         return call === null
           ? null
-          : <McpAppCard key={item.callId} tool={item.tool} call={call} connection={connection} sessionId={sessionId} />
+          : <McpAppCard key={item.callId} tool={item.tool} call={call} connection={connection} sessionId={sessionId} onOpenUrl={onOpenUrl} />
       })}
     </div>
   )
 }
 
-export function McpAppCard({ tool, call, connection, sessionId }: {
+export function McpAppCard({ tool, call, connection, sessionId, onOpenUrl }: {
   tool: UiToolRegistration
   call: SettledAppCall
   connection: RpcConnection
   sessionId: string
+  onOpenUrl: (url: string) => void
 }): JSX.Element {
   const [resource, setResource] = useState<AppResource | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -104,8 +106,8 @@ export function McpAppCard({ tool, call, connection, sessionId }: {
     let disposed = false
     let dispose: (() => Promise<void>) | undefined
     void connectViewBridge(iframe, connection, sessionId, call, nextHeight => {
-      setHeight(Math.max(160, Math.min(800, Math.round(nextHeight))))
-    }).then((nextDispose) => {
+      setHeight(Math.max(40, Math.min(800, Math.round(nextHeight))))
+    }, onOpenUrl).then((nextDispose) => {
       if (disposed) void nextDispose()
       else dispose = nextDispose
     }).catch((reason: unknown) => {
@@ -115,7 +117,7 @@ export function McpAppCard({ tool, call, connection, sessionId }: {
       disposed = true
       if (dispose !== undefined) void dispose()
     }
-  }, [call, connection, resource, sessionId])
+  }, [call, connection, resource, sessionId, onOpenUrl])
 
   if (error !== null) {
     return <div style={{ ...CARD_STYLE, padding: 12, color: '#b42318' }} role="alert">{error}</div>
@@ -132,7 +134,7 @@ export function McpAppCard({ tool, call, connection, sessionId }: {
       sandbox="allow-scripts allow-forms allow-downloads"
       allow={buildAllowAttribute(resource.permissions as McpUiResourcePermissions | undefined) || undefined}
       srcDoc={withContentSecurityPolicy(resource.html, resource.csp)}
-      style={{ display: 'block', width: '100%', minHeight: 160, height, border: 0, background: 'transparent' }}
+      style={{ display: 'block', width: '100%', minHeight: 40, height, border: 0, background: 'transparent' }}
     />
   </div>
 }
