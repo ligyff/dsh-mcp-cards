@@ -4,3 +4,4 @@ lib/
 *.log
 .plugin-market-cache/
 *.tgz
+docs/designs/
