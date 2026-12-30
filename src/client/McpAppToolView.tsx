@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import { buildAllowAttribute, type McpUiResourcePermissions } from '@modelcontextprotocol/ext-apps/app-bridge'
 import type { CallToolResult } from '@modelcontextprotocol/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import type { UiToolRegistration } from './index.tsx'
-import type { McpAppCardsChatData } from './mcp-app-card-definition.ts'
+import type { McpAppCardItem, McpAppCardsChatData } from './mcp-app-card-definition.ts'
 import { connectViewBridge, rpcValue, type RpcConnection, type SettledAppCall } from './bridge.ts'
 
 export type McpAppToolViewProps = ToolCallViewProps & {
@@ -62,14 +62,27 @@ export function McpAppCardsNodeView({
 }): JSX.Element {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, width: '100%' }} data-mcp-app-cards="">
-      {data.cards.map((item) => {
-        const call = resolveAppCall(item.argsRaw, item.meta, item.tool)
-        return call === null
-          ? null
-          : <McpAppCard key={item.callId} tool={item.tool} call={call} connection={connection} sessionId={sessionId} onOpenUrl={onOpenUrl} />
-      })}
+      {data.cards.map(item => (
+        <McpAppCardEntry key={item.callId} item={item} connection={connection} sessionId={sessionId} onOpenUrl={onOpenUrl} />
+      ))}
     </div>
   )
+}
+
+function McpAppCardEntry({ item, connection, sessionId, onOpenUrl }: {
+  item: McpAppCardItem
+  connection: RpcConnection
+  sessionId: string
+  onOpenUrl: (url: string) => void
+}): JSX.Element | null {
+  // Keep call reference stable so chat re-renders do not reconnect and leak bridges.
+  const call = useMemo(
+    () => resolveAppCall(item.argsRaw, item.meta, item.tool),
+    [item.argsRaw, item.meta, item.tool],
+  )
+  return call === null
+    ? null
+    : <McpAppCard tool={item.tool} call={call} connection={connection} sessionId={sessionId} onOpenUrl={onOpenUrl} />
 }
 
 export function McpAppCard({ tool, call, connection, sessionId, onOpenUrl }: {

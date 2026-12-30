@@ -89,7 +89,9 @@ export async function connectViewBridge(
   }
   await bridge.connect(transport)
   return async () => {
-    await bridge.teardownResource({}).catch(() => undefined)
+    // teardownResource only notifies the view; close() removes the window message listener.
+    void bridge.teardownResource({}, { timeout: 1000 }).catch(() => undefined)
+    await bridge.close()
   }
 }
 
